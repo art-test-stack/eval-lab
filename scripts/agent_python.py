@@ -1,0 +1,54 @@
+"""Show Qwen requesting Python execution, reading the result, and answering.
+
+Run from the repository root: uv run --locked python scripts/agent_python.py
+The first run downloads Qwen2.5-1.5B-Instruct.
+"""
+
+import json
+
+import torch
+
+from eval_lab.engines.transformers import TransformersEngine
+from eval_lab.tools.exec import make_python_tool
+from eval_lab.tokenizer import QWEN_RESPONSE_TEMPLATE as RESPONSE_TEMPLATE
+
+
+MODEL_ID = "Qwen/Qwen2.5-1.5B-Instruct"
+
+
+def main():
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    messages = [
+        {"role": "system", "content": (
+            "Use the python tool for calculations. Print the result in your code, "
+            "then use the tool response to answer the user."
+        )},
+        {"role": "user", "content": (
+            "Use Python to calculate the sum of the squares of the integers "
+            "from 1 through 1000, inclusive."
+        )},
+    ]
+    print(f"Loading {MODEL_ID} on {device}", flush=True)
+    with TransformersEngine.load(MODEL_ID, device=device) as engine:
+        histories = engine.complete(
+            [messages],
+            tools=[make_python_tool(timeout=5.0)],
+            response_template=RESPONSE_TEMPLATE,
+            max_new_tokens=512,
+            max_tool_rounds=4,
+        )
+
+    print(f"\nUser: {messages[-1]['content']}")
+    for message in histories[0][len(messages):]:
+        if message.get("content"):
+            print(f"\n{message['role'].capitalize()}: {message['content']}")
+        for call in message.get("tool_calls", []):
+            function = call["function"]
+            print(f"\nTool call: {function['name']}")
+            print(json.dumps(function["arguments"], indent=2))
+    if not any(message["role"] == "tool" for message in histories[0]):
+        print("\nThe model answered without calling a tool.")
+
+
+if __name__ == "__main__":
+    main()
